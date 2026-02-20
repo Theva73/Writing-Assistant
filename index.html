@@ -785,7 +785,7 @@
         <div id="editor" class="editor" contenteditable="true"></div>
 
         <div class="editor-footer">
-          <span class="char-count"><span id="char-count">0</span> characters</span>
+          <span class="char-count"><span id="word-count">0</span> words &nbsp;·&nbsp; <span id="char-count">0</span> characters</span>
           <button id="analyze-btn" class="analyze-btn" onclick="analyzeText()">
             <svg class="icon" viewBox="0 0 24 24">
               <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" stroke="none" fill="currentColor"/>
@@ -800,20 +800,21 @@
         <h2 class="panel-title">Suggestions</h2>
 
         <div class="categories" id="categories">
-          <button class="category-btn active-all" onclick="filterCategory('all')">All <span id="count-all"></span></button>
-          <button class="category-btn" onclick="filterCategory('grammar')">Grammar <span id="count-grammar"></span></button>
-          <button class="category-btn" onclick="filterCategory('spelling')">Spelling <span id="count-spelling"></span></button>
-          <button class="category-btn" onclick="filterCategory('punctuation')">Punctuation <span id="count-punctuation"></span></button>
-          <button class="category-btn" onclick="filterCategory('style')">Style <span id="count-style"></span></button>
-          <button class="category-btn" onclick="filterCategory('clarity')">Clarity <span id="count-clarity"></span></button>
+          <button class="category-btn active-all" onclick="filterCategory('all', this)">All <span id="count-all"></span></button>
+          <button class="category-btn" onclick="filterCategory('grammar', this)">Grammar <span id="count-grammar"></span></button>
+          <button class="category-btn" onclick="filterCategory('spelling', this)">Spelling <span id="count-spelling"></span></button>
+          <button class="category-btn" onclick="filterCategory('punctuation', this)">Punctuation <span id="count-punctuation"></span></button>
+          <button class="category-btn" onclick="filterCategory('style', this)">Style <span id="count-style"></span></button>
+          <button class="category-btn" onclick="filterCategory('clarity', this)">Clarity <span id="count-clarity"></span></button>
         </div>
 
         <div class="suggestions-list" id="suggestions-list">
           <div class="empty-state">Click 'Deep Scan' to get suggestions</div>
         </div>
 
-        <div id="apply-all-container" class="hidden">
-          <button class="apply-all-btn" onclick="applyAllSuggestions()">Apply All Suggestions</button>
+        <div id="apply-all-container" class="hidden" style="display:flex;gap:0.5rem;margin-top:1rem;">
+          <button id="undo-btn" class="apply-all-btn hidden" onclick="undoLastApply()" style="margin-top:0;flex:1;background:linear-gradient(to right,#6b7280,#4b5563);">Undo Last</button>
+          <button class="apply-all-btn" onclick="applyAllSuggestions()" style="margin-top:0;flex:1;">Apply All Suggestions</button>
         </div>
       </div>
     </div>
@@ -849,6 +850,35 @@
     let suggestions = [];
     let activeCategory = 'all';
     let isAnalyzing = false;
+    let undoStack = [];
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    function saveUndoState() {
+      undoStack.push({
+        content: editor.innerHTML,
+        suggestions: JSON.parse(JSON.stringify(suggestions))
+      });
+      if (undoStack.length > 20) undoStack.shift();
+      document.getElementById('undo-btn').classList.remove('hidden');
+    }
+
+    function undoLastApply() {
+      if (undoStack.length === 0) return;
+      const state = undoStack.pop();
+      editor.innerHTML = state.content;
+      suggestions = state.suggestions;
+      updateContent();
+      renderSuggestions();
+      applyHighlights();
+      if (undoStack.length === 0) {
+        document.getElementById('undo-btn').classList.add('hidden');
+      }
+    }
     // Fallback variable in case localStorage is blocked
     let apiKeyInMemory = "";
 
@@ -891,6 +921,8 @@
     function updateContent() {
       const text = editor.innerText || '';
       document.getElementById('char-count').textContent = text.length;
+      const wordCount = text.trim() === '' ? 0 : text.trim().split(/\s+/).length;
+      document.getElementById('word-count').textContent = wordCount;
     }
 
     function toggleTheme() {
@@ -951,29 +983,57 @@
       updateContent();
     }
 
-    function copyText() {
+    function showToast(message) {
+      const existing = document.querySelector('.toast-notification');
+      if (existing) existing.remove();
+
+      const toast = document.createElement('div');
+      toast.className = 'toast-notification';
+      toast.textContent = message;
+      toast.style.cssText = [
+        'position:fixed', 'bottom:1.5rem', 'left:50%',
+        'transform:translateX(-50%)',
+        'background:#1f2937', 'color:#f9fafb',
+        'padding:0.5rem 1.25rem', 'border-radius:0.5rem',
+        'font-size:0.875rem', 'z-index:100',
+        'opacity:0', 'transition:opacity 0.25s',
+        'pointer-events:none'
+      ].join(';');
+      document.body.appendChild(toast);
+      requestAnimationFrame(() => { toast.style.opacity = '1'; });
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 2000);
+    }
+
+    async function copyText() {
       const tempDiv = document.createElement('div');
       tempDiv.innerHTML = editor.innerHTML;
-      
-      // Remove highlights
-      const marks = tempDiv.querySelectorAll('mark');
-      marks.forEach(mark => {
+
+      // Strip highlight marks
+      tempDiv.querySelectorAll('mark').forEach(mark => {
         const span = document.createElement('span');
         span.innerHTML = mark.innerHTML;
         mark.parentNode.replaceChild(span, mark);
       });
-      
-      // Copy to clipboard
-      const range = document.createRange();
-      range.selectNodeContents(tempDiv);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      
-      document.body.appendChild(tempDiv);
-      document.execCommand('copy');
-      document.body.removeChild(tempDiv);
-      selection.removeAllRanges();
+
+      const plainText = tempDiv.innerText;
+
+      try {
+        await navigator.clipboard.writeText(plainText);
+        showToast('Copied to clipboard!');
+      } catch (_) {
+        // Fallback for browsers that block clipboard API
+        const ta = document.createElement('textarea');
+        ta.value = plainText;
+        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Copied to clipboard!');
+      }
     }
 
     async function analyzeText() {
@@ -1142,16 +1202,15 @@ Output strictly JSON.`;
       editor.innerHTML = content;
     }
 
-    function filterCategory(category) {
+    function filterCategory(category, buttonEl) {
       activeCategory = category;
-      
+
       document.querySelectorAll('.category-btn').forEach(btn => {
         btn.className = 'category-btn';
       });
-      
-      const target = event.target.tagName === 'SPAN' ? event.target.parentElement : event.target;
-      target.classList.add('active-' + category);
-      
+
+      buttonEl.classList.add('active-' + category);
+
       renderSuggestions();
     }
 
@@ -1187,37 +1246,41 @@ Output strictly JSON.`;
 
       applyAllContainer.classList.remove('hidden');
 
-      list.innerHTML = filtered.map((s, i) => `
+      list.innerHTML = filtered.map((s, i) => {
+        const idx = suggestions.indexOf(s);
+        const cat = escapeHtml(s.category);
+        return `
         <div class="suggestion-card">
           <div class="suggestion-header">
-            <span class="badge badge-${s.category}">${s.category}</span>
+            <span class="badge badge-${cat}">${cat}</span>
             <div class="suggestion-actions">
-              <button class="action-btn accept" onclick="applySuggestion(${suggestions.indexOf(s)})" title="Apply">
+              <button class="action-btn accept" onclick="applySuggestion(${idx})" title="Apply">
                 <svg class="icon" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
               </button>
-              <button class="action-btn reject" onclick="dismissSuggestion(${suggestions.indexOf(s)})" title="Dismiss">
+              <button class="action-btn reject" onclick="dismissSuggestion(${idx})" title="Dismiss">
                 <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </button>
             </div>
           </div>
           <div class="suggestion-content">
             <div class="suggestion-change">
-              <span class="issue-text">${s.issue}</span>
+              <span class="issue-text">${escapeHtml(s.issue)}</span>
               <span>→</span>
-              <span class="replacement-text">${s.suggestion}</span>
+              <span class="replacement-text">${escapeHtml(s.suggestion)}</span>
             </div>
-            <p class="explanation">${s.explanation}</p>
+            <p class="explanation">${escapeHtml(s.explanation)}</p>
           </div>
-        </div>
-      `).join('');
+        </div>`;
+      }).join('');
     }
 
     function applySuggestion(index) {
       const suggestion = suggestions[index];
       let content = editor.innerHTML;
       content = content.replace(/<mark[^>]*>(.*?)<\/mark>/g, '$1');
-      
+
       if (content.includes(suggestion.issue)) {
+        saveUndoState();
         content = content.replace(suggestion.issue, suggestion.suggestion);
         editor.innerHTML = content;
         updateContent();
@@ -1235,6 +1298,7 @@ Output strictly JSON.`;
     }
 
     function applyAllSuggestions() {
+      saveUndoState();
       let content = editor.innerHTML;
       content = content.replace(/<mark[^>]*>(.*?)<\/mark>/g, '$1');
 
